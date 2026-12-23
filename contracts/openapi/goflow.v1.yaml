@@ -1,0 +1,670 @@
+openapi: 3.0.3
+info:
+  title: GoFlow API
+  version: 1.0.0
+  description: |
+    The public API, served by the gateway.
+
+    **Money** is an integer in minor units: 1999 with EUR means 19.99 EUR.
+    **Errors** always have the shape of the Error schema; quote `requestId` when asking for help.
+    **Lists** are newest first. Pass `nextCursor` as `cursor` for the next page; it is absent on the last one.
+    **Rate limits** count per user, or per address without a token. A 429 answer says in `Retry-After` when to try again.
+    **Other people's data** answers 404, the same as data that does not exist.
+servers:
+  - url: http://localhost:8080
+security:
+  - bearer: []
+tags:
+  - name: auth
+  - name: orders
+  - name: inventory
+  - name: payments
+  - name: notifications
+  - name: health
+paths:
+  /api/v1/auth/register:
+    post:
+      tags: [auth]
+      summary: Create a customer account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, name, password]
+              additionalProperties: false
+              properties:
+                email: { type: string, maxLength: 254 }
+                name: { type: string, minLength: 1, maxLength: 200 }
+                password: { type: string, minLength: 12, maxLength: 72 }
+      responses:
+        "201":
+          description: Created
+          content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Sign in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              additionalProperties: false
+              properties: { email: { type: string }, password: { type: string } }
+      responses:
+        "200":
+          description: Signed in
+          content: { application/json: { schema: { $ref: "#/components/schemas/Tokens" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/auth/refresh:
+    post:
+      tags: [auth]
+      summary: Exchange a refresh token for new tokens
+      description: Each refresh token works once. Using one a second time ends the whole session, because it means the token was copied.
+      security: []
+      requestBody: { $ref: "#/components/requestBodies/RefreshToken" }
+      responses:
+        "200":
+          description: New tokens
+          content: { application/json: { schema: { $ref: "#/components/schemas/Tokens" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: End a session
+      description: Access tokens that were already issued stay valid until they expire.
+      security: []
+      requestBody: { $ref: "#/components/requestBodies/RefreshToken" }
+      responses:
+        "204": { description: Signed out }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/orders:
+    post:
+      tags: [orders]
+      summary: Place an order
+      description: |
+        Roles: CUSTOMER, ADMIN. Prices come from the catalogue, not from the request.
+
+        Repeating a request with the same `Idempotency-Key` within 24 hours returns the same order with status 200 and
+        `Idempotency-Replayed: true`. The same key with different items is refused with 409. After a timeout or a 5xx answer,
+        repeat the request with the same key.
+
+        The order starts as PENDING and is processed in the background; read it again to follow its status.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              additionalProperties: false
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { $ref: "#/components/schemas/Line" }
+      responses:
+        "200":
+          description: This order was placed before with the same key
+          content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } }
+        "201":
+          description: Accepted
+          headers:
+            Location: { schema: { type: string } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        default: { $ref: "#/components/responses/Error" }
+    get:
+      tags: [orders]
+      summary: List orders
+      description: "Roles: CUSTOMER sees their own orders, ADMIN all of them."
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/CustomerId" }
+      responses:
+        "200":
+          description: One page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Order" } }
+                  nextCursor: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/orders/{id}:
+    get:
+      tags: [orders]
+      summary: Read an order
+      description: "Roles: CUSTOMER (own), ADMIN."
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: The order
+          content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/orders/{id}/cancel:
+    post:
+      tags: [orders]
+      summary: Cancel an order
+      description: "Roles: CUSTOMER (own), ADMIN. Possible only while the order is PENDING; afterwards payment may have started and the answer is 409."
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Cancelled
+          content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/inventory/products:
+    get:
+      tags: [inventory]
+      summary: List active products
+      security: []
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: One page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Product" } }
+                  nextCursor: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [inventory]
+      summary: Add a product
+      description: "Role: ADMIN."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/ProductInput" }
+                - type: object
+                  properties:
+                    initialQuantity: { type: integer, format: int64, minimum: 0, maximum: 1000000000, default: 0 }
+      responses:
+        "201":
+          description: Created
+          content: { application/json: { schema: { $ref: "#/components/schemas/Product" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/inventory/products/{id}:
+    get:
+      tags: [inventory]
+      summary: Read a product
+      security: []
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: The product
+          content: { application/json: { schema: { $ref: "#/components/schemas/Product" } } }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      tags: [inventory]
+      summary: Replace a product's details
+      description: "Role: ADMIN. Orders already placed keep their price."
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ProductInput" } } }
+      responses:
+        "200":
+          description: Updated
+          content: { application/json: { schema: { $ref: "#/components/schemas/Product" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/inventory/{productID}:
+    get:
+      tags: [inventory]
+      summary: Read the stock of a product
+      description: May be up to 10 seconds old, so it is no promise that an order will succeed.
+      security: []
+      parameters: [{ $ref: "#/components/parameters/ProductId" }]
+      responses:
+        "200":
+          description: The stock
+          content: { application/json: { schema: { $ref: "#/components/schemas/Stock" } } }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/inventory/{productID}/adjustments:
+    post:
+      tags: [inventory]
+      summary: Add or remove available stock
+      description: "Role: ADMIN. Applied once per Idempotency-Key within 7 days."
+      parameters:
+        - { $ref: "#/components/parameters/ProductId" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [delta]
+              additionalProperties: false
+              properties: { delta: { type: integer, format: int64 } }
+      responses:
+        "200":
+          description: The new stock
+          content: { application/json: { schema: { $ref: "#/components/schemas/Stock" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/inventory/reservations:
+    post:
+      tags: [inventory]
+      summary: Reserve stock directly
+      description: |
+        Role: ADMIN; services use it with the SERVICE role behind the gateway. Orders do this by themselves.
+        All items are reserved or none. An order has one reservation; repeating the request returns it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, items]
+              additionalProperties: false
+              properties:
+                orderId: { type: string, minLength: 1, maxLength: 64 }
+                items: { type: array, minItems: 1, maxItems: 100, items: { $ref: "#/components/schemas/Line" } }
+      responses:
+        "201":
+          description: Reserved
+          content: { application/json: { schema: { $ref: "#/components/schemas/Reservation" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/inventory/reservations/{id}:
+    get:
+      tags: [inventory]
+      summary: Read a reservation
+      description: "Role: ADMIN."
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: The reservation
+          content: { application/json: { schema: { $ref: "#/components/schemas/Reservation" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/inventory/reservations/{id}/release:
+    post:
+      tags: [inventory]
+      summary: Return reserved stock
+      description: "Role: ADMIN. Repeating it is harmless; a confirmed reservation answers 409."
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Released
+          content: { application/json: { schema: { $ref: "#/components/schemas/Reservation" } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/inventory/reservations/{id}/confirm:
+    post:
+      tags: [inventory]
+      summary: Sell reserved stock
+      description: "Role: ADMIN. Repeating it is harmless; a released or expired reservation answers 409."
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Confirmed
+          content: { application/json: { schema: { $ref: "#/components/schemas/Reservation" } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/payments:
+    post:
+      tags: [payments]
+      summary: Request a payment directly
+      description: |
+        Role: ADMIN; services use it with the SERVICE role behind the gateway. Orders do this by themselves.
+        Payments are simulated: no money moves. An order has at most one payment.
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, customerId, amount, currency]
+              additionalProperties: false
+              properties:
+                orderId: { type: string }
+                customerId: { type: string }
+                amount: { type: integer, format: int64, minimum: 1 }
+                currency: { $ref: "#/components/schemas/Currency" }
+      responses:
+        "200":
+          description: This payment was requested before
+          content: { application/json: { schema: { $ref: "#/components/schemas/Payment" } } }
+        "202":
+          description: Accepted and settled in the background
+          content: { application/json: { schema: { $ref: "#/components/schemas/Payment" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/payments/{id}:
+    get:
+      tags: [payments]
+      summary: Read a payment
+      description: "Roles: CUSTOMER (own), ADMIN."
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: The payment
+          content: { application/json: { schema: { $ref: "#/components/schemas/Payment" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/payments/order/{orderID}:
+    get:
+      tags: [payments]
+      summary: Read the payment of an order
+      description: "Roles: CUSTOMER (own), ADMIN. 404 until payment has been requested."
+      parameters:
+        - { name: orderID, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The payment
+          content: { application/json: { schema: { $ref: "#/components/schemas/Payment" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/notifications:
+    get:
+      tags: [notifications]
+      summary: List notifications
+      description: "Roles: CUSTOMER sees their own, ADMIN all of them. SENT with provider `local-recorder` means recorded in the database, not delivered."
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/CustomerId" }
+      responses:
+        "200":
+          description: One page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Notification" } }
+                  nextCursor: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /health/live:
+    get:
+      tags: [health]
+      summary: Is the process running?
+      security: []
+      responses:
+        "200":
+          description: Yes
+          content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [ok] } } } } }
+  /health/ready:
+    get:
+      tags: [health]
+      summary: Can it serve requests?
+      security: []
+      responses:
+        "200":
+          description: Yes, possibly degraded
+          content: { application/json: { schema: { $ref: "#/components/schemas/Readiness" } } }
+        "503":
+          description: No
+          content: { application/json: { schema: { $ref: "#/components/schemas/Readiness" } } }
+
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    ProductId: { name: productID, in: path, required: true, schema: { type: string } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    Cursor: { name: cursor, in: query, schema: { type: string, maxLength: 100 } }
+    CustomerId: { name: customerId, in: query, description: "ADMIN only: show one customer. Ignored for others.", schema: { type: string } }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Unique per intended action, for example a UUID. No spaces.
+      schema: { type: string, minLength: 1, maxLength: 128 }
+  requestBodies:
+    RefreshToken:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [refreshToken]
+            additionalProperties: false
+            properties: { refreshToken: { type: string } }
+  responses:
+    Error:
+      description: "Codes: INVALID_REQUEST, INVALID, INVALID_ORDER, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, METHOD_NOT_ALLOWED, CONFLICT, EMAIL_TAKEN, IDEMPOTENCY_KEY_REUSED, NOT_CANCELLABLE, INSUFFICIENT_STOCK, NOT_CONFIRMABLE, TOO_LARGE, INTERNAL, UNAVAILABLE, TIMEOUT, UPSTREAM_UNAVAILABLE, UPSTREAM_TIMEOUT"
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    RateLimited:
+      description: RATE_LIMITED
+      headers:
+        Retry-After: { description: Seconds, schema: { type: integer } }
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties: { code: { type: string }, message: { type: string }, requestId: { type: string } }
+    Currency: { type: string, pattern: "^[A-Z]{3}$" }
+    Money: { type: integer, format: int64, minimum: 1, description: Minor units }
+    User:
+      type: object
+      required: [id, email, name, role, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        email: { type: string }
+        name: { type: string }
+        role: { type: string, enum: [CUSTOMER, ADMIN] }
+        createdAt: { type: string, format: date-time }
+    Tokens:
+      type: object
+      required: [accessToken, tokenType, expiresIn, refreshToken]
+      additionalProperties: false
+      properties:
+        accessToken: { type: string }
+        tokenType: { type: string, enum: [Bearer] }
+        expiresIn: { type: integer, description: Seconds }
+        refreshToken: { type: string }
+    Line:
+      type: object
+      required: [productId, quantity]
+      additionalProperties: false
+      properties:
+        productId: { type: string, minLength: 1, maxLength: 64 }
+        quantity: { type: integer, format: int64, minimum: 1, maximum: 10000 }
+    OrderStatus: { type: string, enum: [PENDING, INVENTORY_RESERVED, PAYMENT_PENDING, CONFIRMED, REJECTED, FAILED, CANCELLED] }
+    Order:
+      type: object
+      required: [id, customerId, items, totalAmount, currency, status, history, createdAt, updatedAt, version]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        customerId: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            required: [productId, quantity, unitPrice, subtotal]
+            additionalProperties: false
+            properties:
+              productId: { type: string }
+              quantity: { type: integer, format: int64 }
+              unitPrice: { $ref: "#/components/schemas/Money" }
+              subtotal: { $ref: "#/components/schemas/Money" }
+        totalAmount: { $ref: "#/components/schemas/Money" }
+        currency: { $ref: "#/components/schemas/Currency" }
+        status: { $ref: "#/components/schemas/OrderStatus" }
+        history:
+          type: array
+          items:
+            type: object
+            required: [status, at]
+            additionalProperties: false
+            properties:
+              status: { $ref: "#/components/schemas/OrderStatus" }
+              at: { type: string, format: date-time }
+              reason: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        version: { type: integer, format: int64 }
+    ProductInput:
+      type: object
+      required: [name, sku, price, currency]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 5000 }
+        sku: { type: string, minLength: 1, maxLength: 64 }
+        price: { $ref: "#/components/schemas/Money" }
+        currency: { $ref: "#/components/schemas/Currency" }
+        active: { type: boolean, default: true }
+    Product:
+      type: object
+      required: [productId, name, description, sku, price, currency, active, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        productId: { type: string }
+        name: { type: string }
+        description: { type: string }
+        sku: { type: string }
+        price: { $ref: "#/components/schemas/Money" }
+        currency: { $ref: "#/components/schemas/Currency" }
+        active: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Stock:
+      type: object
+      required: [productId, availableQuantity, reservedQuantity, version, updatedAt]
+      additionalProperties: false
+      properties:
+        productId: { type: string }
+        availableQuantity: { type: integer, format: int64, minimum: 0 }
+        reservedQuantity: { type: integer, format: int64, minimum: 0 }
+        version: { type: integer, format: int64 }
+        updatedAt: { type: string, format: date-time }
+    Reservation:
+      type: object
+      required: [reservationId, orderId, items, status, createdAt, expiresAt, updatedAt]
+      additionalProperties: false
+      properties:
+        reservationId: { type: string }
+        orderId: { type: string }
+        items: { type: array, items: { $ref: "#/components/schemas/Line" } }
+        status: { type: string, enum: [RESERVED, CONFIRMED, RELEASED, EXPIRED, REJECTED] }
+        reason: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Payment:
+      type: object
+      required: [paymentId, orderId, customerId, amount, currency, status, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        paymentId: { type: string }
+        orderId: { type: string }
+        customerId: { type: string }
+        amount: { $ref: "#/components/schemas/Money" }
+        currency: { $ref: "#/components/schemas/Currency" }
+        status: { type: string, enum: [PENDING, AUTHORIZED, SUCCEEDED, FAILED, REFUNDED] }
+        reason: { type: string }
+        providerReference: { type: string }
+        refundRequested: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Notification:
+      type: object
+      required: [notificationId, customerId, orderId, eventId, channel, templateId, subject, body, status, attemptCount, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        notificationId: { type: string }
+        customerId: { type: string }
+        orderId: { type: string }
+        eventId: { type: string }
+        channel: { type: string, enum: [EMAIL, IN_APP] }
+        templateId: { type: string }
+        subject: { type: string }
+        body: { type: string }
+        status: { type: string, enum: [PENDING, PROCESSING, SENT, FAILED] }
+        provider: { type: string }
+        attemptCount: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Readiness:
+      type: object
+      required: [status, dependencies]
+      properties:
+        status: { type: string, enum: [ok, degraded, unavailable] }
+        dependencies: { type: object, additionalProperties: { type: string, enum: [up, down] } }

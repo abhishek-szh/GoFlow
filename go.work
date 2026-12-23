@@ -1,0 +1,15 @@
+go 1.27.5
+
+use (
+	./contracts
+	./pkg
+	./services/gateway
+	./services/inventory
+	./services/notification
+	./services/order
+	./services/payment
+	./tests/e2e
+	./tests/fault
+	./tests/integration
+	./tools
+)

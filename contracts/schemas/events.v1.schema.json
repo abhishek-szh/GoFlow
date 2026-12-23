@@ -1,0 +1,501 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "goflow:events:v1",
+  "title": "GoFlow event v1",
+  "description": "Amounts are integers in minor units. Consumers must ignore unknown fields.",
+  "type": "object",
+  "required": [
+    "eventId",
+    "eventType",
+    "eventVersion",
+    "aggregateId",
+    "aggregateType",
+    "correlationId",
+    "timestamp",
+    "producer",
+    "payload"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "enum": [
+        "OrderCreated",
+        "InventoryReservationRequested",
+        "InventoryConfirmationRequested",
+        "InventoryReleaseRequested",
+        "PaymentRefundRequested",
+        "PaymentRequested",
+        "OrderConfirmed",
+        "OrderRejected",
+        "OrderFailed",
+        "OrderCancelled",
+        "InventoryReserved",
+        "InventoryReservationFailed",
+        "InventoryConfirmed",
+        "InventoryConfirmationFailed",
+        "InventoryReleased",
+        "PaymentSucceeded",
+        "PaymentFailed",
+        "PaymentRefunded",
+        "NotificationRequested",
+        "NotificationSent",
+        "NotificationFailed"
+      ]
+    },
+    "eventVersion": {
+      "const": 1
+    },
+    "aggregateId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "aggregateType": {
+      "enum": [
+        "order",
+        "notification"
+      ]
+    },
+    "correlationId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "producer": {
+      "enum": [
+        "order",
+        "inventory",
+        "payment",
+        "notification"
+      ]
+    },
+    "payload": {
+      "type": "object"
+    },
+    "causationId": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "eventType": {
+            "enum": [
+              "OrderCreated"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/orderCreated"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "eventType": {
+            "enum": [
+              "InventoryReservationRequested"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/reservationRequested"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "eventType": {
+            "enum": [
+              "InventoryConfirmationRequested",
+              "InventoryReleaseRequested",
+              "PaymentRefundRequested"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/orderReference"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "eventType": {
+            "enum": [
+              "PaymentRequested"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/paymentRequested"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "eventType": {
+            "enum": [
+              "OrderConfirmed",
+              "OrderRejected",
+              "OrderFailed",
+              "OrderCancelled"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/orderOutcome"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "eventType": {
+            "enum": [
+              "InventoryReserved",
+              "InventoryReservationFailed",
+              "InventoryConfirmed",
+              "InventoryConfirmationFailed",
+              "InventoryReleased"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/inventory"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "eventType": {
+            "enum": [
+              "PaymentSucceeded",
+              "PaymentFailed",
+              "PaymentRefunded"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payment"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "eventType": {
+            "enum": [
+              "NotificationRequested",
+              "NotificationSent",
+              "NotificationFailed"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/notification"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "orderCreated": {
+      "type": "object",
+      "required": [
+        "orderId",
+        "customerId",
+        "customerEmail",
+        "items",
+        "totalAmount",
+        "currency"
+      ],
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "customerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "customerEmail": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "productId",
+              "quantity",
+              "unitPrice"
+            ],
+            "properties": {
+              "productId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "unitPrice": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        "totalAmount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        }
+      }
+    },
+    "reservationRequested": {
+      "type": "object",
+      "required": [
+        "orderId",
+        "items"
+      ],
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "productId",
+              "quantity"
+            ],
+            "properties": {
+              "productId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "unitPrice": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "orderReference": {
+      "type": "object",
+      "required": [
+        "orderId"
+      ],
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "paymentRequested": {
+      "type": "object",
+      "required": [
+        "orderId",
+        "customerId",
+        "amount",
+        "currency"
+      ],
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "customerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "amount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        }
+      }
+    },
+    "orderOutcome": {
+      "type": "object",
+      "required": [
+        "orderId",
+        "customerId",
+        "totalAmount",
+        "currency"
+      ],
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "customerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "totalAmount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "inventory": {
+      "type": "object",
+      "required": [
+        "orderId",
+        "reservationId"
+      ],
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reservationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "payment": {
+      "type": "object",
+      "required": [
+        "orderId",
+        "paymentId",
+        "customerId",
+        "amount",
+        "currency"
+      ],
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "paymentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "customerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "amount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "notification": {
+      "type": "object",
+      "required": [
+        "notificationId",
+        "orderId",
+        "channel",
+        "templateId"
+      ],
+      "properties": {
+        "notificationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "orderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "channel": {
+          "enum": [
+            "EMAIL",
+            "IN_APP"
+          ]
+        },
+        "templateId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

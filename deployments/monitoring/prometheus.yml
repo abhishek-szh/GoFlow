@@ -1,0 +1,23 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+rule_files: [alerts.yml]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: [localhost:9090]
+  - job_name: goflow
+    # DNS finds every instance of a scaled service.
+    dns_sd_configs:
+      - names: [gateway, order, inventory, payment, notification]
+        type: A
+        port: 9090
+        refresh_interval: 10s
+    relabel_configs:
+      - source_labels: [__meta_dns_name]
+        target_label: service
+  - job_name: redis
+    static_configs:
+      - targets: [redis-exporter:9121]

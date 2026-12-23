@@ -1,0 +1,9 @@
+version: "2"
+run:
+  build-tags: [integration, e2e, fault]
+linters:
+  enable: [bodyclose, errorlint, gosec, misspell, noctx, revive, unconvert]
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [gosec, noctx]

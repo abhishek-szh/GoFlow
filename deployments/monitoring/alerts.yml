@@ -1,0 +1,31 @@
+# Prometheus evaluates these; add an Alertmanager to send them somewhere.
+groups:
+  - name: goflow
+    rules:
+      - alert: ServiceDown
+        expr: up{job="goflow"} == 0
+        for: 1m
+        annotations: { summary: "{{ $labels.service }} is not answering" }
+      - alert: DeadLetters
+        expr: increase(goflow_events_consumed_total{result="dead_lettered"}[10m]) > 0
+        annotations: { summary: "{{ $labels.service }} dead-lettered {{ $labels.type }} events; see docs/FAILURE_RECOVERY.md" }
+      - alert: OutboxBacklog
+        expr: max by (service) (goflow_outbox_pending) > 100
+        for: 1m
+        annotations: { summary: "{{ $labels.service }} cannot publish its events" }
+      - alert: ConsumerLag
+        expr: max by (service, topic) (goflow_kafka_consumer_lag) > 1000
+        for: 2m
+        annotations: { summary: "{{ $labels.service }} is behind on {{ $labels.topic }}" }
+      - alert: SagasStuck
+        expr: max(goflow_sagas_stuck) > 0
+        for: 5m
+        annotations: { summary: "{{ $value }} orders are waiting for an answer that does not come" }
+      - alert: PaymentsUnsettled
+        expr: max(goflow_payments_unsettled) > 0
+        for: 5m
+        annotations: { summary: "{{ $value }} payments have an unknown outcome" }
+      - alert: HighErrorRate
+        expr: sum by (service) (rate(goflow_http_requests_total{status=~"5.."}[5m])) / sum by (service) (rate(goflow_http_requests_total[5m])) > 0.05
+        for: 2m
+        annotations: { summary: "{{ $labels.service }} fails {{ $value | humanizePercentage }} of its requests" }

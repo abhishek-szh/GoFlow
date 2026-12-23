@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: GoFlow
+    folder: GoFlow
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards
